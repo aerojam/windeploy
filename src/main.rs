@@ -13,6 +13,10 @@ struct UnattendSelection {
     path: Option<PathBuf>,
 }
 
+struct DriverSelection {
+    path: Option<PathBuf>,
+}
+
 fn main() {
     println!("==================================================");
     println!("         Windows PE Image Deployment Tool         ");
@@ -66,7 +70,10 @@ fn main() {
     // 4. Look for Unattend XML files in the source WIM's directory
     let selected_unattend = select_unattend_xml(&selected_wim.path);
 
-    // 5. Summary & Confirmation
+    // 5. Look for device driver folders on the same drive
+    let selected_drivers = select_driver_folder(selected_wim.drive_letter);
+
+    // 6. Summary & Confirmation
     println!("\n==================================================");
     println!("               CONFIRMATION DETAILS               ");
     println!("==================================================");
@@ -74,6 +81,10 @@ fn main() {
     println!(" Image Index     : {}", selected_image_index);
     println!(" Target Disk     : Disk {}", selected_disk);
     println!(" Unattend XML    : {}", match &selected_unattend.path {
+        Some(p) => p.display().to_string(),
+        None => "None (Skipped)".to_string(),
+    });
+    println!(" Drivers Folder  : {}", match &selected_drivers.path {
         Some(p) => p.display().to_string(),
         None => "None (Skipped)".to_string(),
     });
@@ -91,24 +102,31 @@ fn main() {
         return;
     }
 
-    // 6. Execute Deployment Steps
-    println!("\n[1/4] Partitioning Disk {} via diskpart...", selected_disk);
+    // 7. Execute Deployment Steps
+    println!("\n[1/5] Partitioning Disk {} via diskpart...", selected_disk);
     partition_disk(selected_disk);
 
-    println!("\n[2/4] Applying WIM image to W:\\...");
+    println!("\n[2/5] Applying WIM image to W:\\...");
     apply_wim_image(&selected_wim.path, selected_image_index, "W:\\");
 
-    println!("\n[3/4] Configuring boot files via bcdboot...");
+    println!("\n[3/5] Configuring boot files via bcdboot...");
     configure_bcdboot("W:\\Windows");
 
-    println!("\n[4/4] Copying Unattend XML if selected...");
+    println!("\n[4/5] Copying Unattend XML if selected...");
     if let Some(xml_path) = &selected_unattend.path {
         copy_unattend_xml(xml_path, "W:\\Windows\\Panther\\Unattend.xml");
     } else {
         println!("Skipped Unattend XML step.");
     }
 
-    // 7. Completion instruction
+    println!("\n[5/5] Installing drivers if selected...");
+    if let Some(drivers_path) = &selected_drivers.path {
+        inject_drivers(drivers_path, "W:\\");
+    } else {
+        println!("Skipped driver injection step.");
+    }
+
+    // 8. Completion instruction
     println!("\n==================================================");
     println!("           DEPLOYMENT COMPLETED SUCCESSFULLY       ");
     println!("==================================================");
@@ -116,6 +134,11 @@ fn main() {
     println!("  1. Remove bootable media/USB drive.");
     println!("  2. Type 'wpeutil reboot' or 'exit' in the console.");
     println!("==================================================");
+
+    print!("Press Enter to exit application...");
+    io::stdout().flush().unwrap();
+    let mut unused = String::new();
+    let _ = io::stdin().read_line(&mut unused);
 }
 
 // --- Helper Data Structures ---
@@ -330,6 +353,61 @@ fn select_unattend_xml(wim_path: &Path) -> UnattendSelection {
     }
 }
 
+fn select_driver_folder(source_drive_letter: char) -> DriverSelection {
+    let drive = format!("{}:\\", source_drive_letter);
+    let mut folders = Vec::new();
+
+    let base = Path::new(&drive).join("drivers");
+    if let Ok(entries) = fs::read_dir(base) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            }
+        }
+    }
+
+    folders.sort_by(|a, b| a.filename_str().to_lowercase().cmp(&b.filename_str().to_lowercase()));
+
+    if folders.is_empty() {
+        println!("\nNo device driver folders found in {}drivers.", drive);
+        println!("  [0] Skip driver injection");
+        return DriverSelection { path: None };
+    }
+
+    println!("\nAvailable Device Drivers:");
+    println!("  [0] Skip driver injection");
+    for (idx, folder) in folders.iter().enumerate() {
+        println!("  [{}] {}", idx + 1, folder.filename_str());
+    }
+
+    let choice = loop {
+        print!("Select device drivers number (0 or Enter to skip): ");
+        io::stdout().flush().unwrap();
+        let mut input = String::new();
+        if io::stdin().read_line(&mut input).is_ok() {
+            let input = input.trim();
+            if input.is_empty() {
+                break 0;
+            }
+            if let Ok(num) = input.parse::<usize>() {
+                if num <= folders.len() {
+                    break num;
+                }
+            }
+        }
+        println!("Invalid choice. Enter a number between 0 and {} or press Enter.", folders.len());
+    };
+
+    if choice == 0 {
+        DriverSelection { path: None }
+    } else {
+        DriverSelection {
+            path: Some(folders[choice - 1].clone()),
+        }
+    }
+}
+
 // --- Execution Commands ---
 
 fn partition_disk(disk_num: usize) {
@@ -407,6 +485,25 @@ fn copy_unattend_xml(src: &Path, dst: &str) {
         println!("[!] Warning: Failed to copy unattend XML: {}", e);
     } else {
         println!("Successfully copied unattend XML to {}", dst);
+    }
+}
+
+fn inject_drivers(drivers_path: &Path, windows_drive: &str) {
+    let status = Command::new("dism")
+        .args(&[
+            &format!("/Image:{}", windows_drive),
+            "/Add-Driver",
+            &format!("/Driver:{}", drivers_path.display()),
+            "/Recurse",
+        ])
+        .status()
+        .expect("Failed to execute DISM for driver injection");
+
+    if !status.success() {
+        println!("[!] DISM driver injection failed!");
+        pause_and_exit();
+    } else {
+        println!("Successfully installed drivers from {}.", drivers_path.display());
     }
 }
 

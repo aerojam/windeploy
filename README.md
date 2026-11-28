@@ -11,12 +11,14 @@ A lightweight, standalone console application written in **plain Rust** designed
 * **Interactive Image Selection:** Lists available images inside the selected WIM file via DISM and lets you pick the target index.
 * **Smart Disk Filtering:** Queries available physical disks using `diskpart` and automatically filters out the source drive where the WIM file resides to prevent accidental formatting.
 * **Unattend Support:** Optionally lets you choose an XML answer file from the source directory to automate OOBE setup.
+* **Driver Injection:** Lists device-specific folders in `\drivers\` on the selected WIM's disk and optionally installs the selected drivers with `dism /Add-Driver /Recurse` after Windows is applied.
 * **WinRE Partition Support:** Automatically creates a dedicated 1024 MB recovery partition, formats it as NTFS, labels it `Windows RE tools`, and assigns the GPT recovery-partition type with the required hidden attribute.
 * **Automated Deployment Pipeline:**
    1. Partitions and formats the destination disk (GPT layout: EFI system partition, MSR, NTFS Windows partition, and a 1024 MB Windows Recovery-type partition).
   2. Applies the selected WIM image using `dism /Apply-Image`.
   3. Generates boot files using `bcdboot`.
   4. Copies the selected Unattend XML file to `W:\Windows\Panther\Unattend.xml`.
+  5. Optionally injects the selected device's drivers into `W:\` using `dism /Add-Driver /Recurse`.
 
 The recovery partition is created as NTFS with the label `Windows RE tools`, the Microsoft GPT recovery-partition ID, and the recovery hidden attribute. The tool does not apply a separate `WinRE.wim` file.
 
@@ -44,8 +46,9 @@ While fully functional for standard image deployment workflows, please take note
 
 * **Strict WIM File Placement:** WIM files must be located strictly in either the root directory (`.\`) or the `\sources\` folder of a detected drive. Nested sub-folders are not currently scanned.
 * **Unattend XML Placement:** XML unattend files **must** reside in the exact same source folder as the selected WIM file to be detected by the app.
+* **Driver Folder Placement:** Device-specific driver folders must be located directly below `\drivers\` on the disk containing the selected WIM. Nested folders are handled recursively during DISM injection.
 * **WIM Only (No SWM Support):** Split WIM (`.swm`) files are not supported yet; only single monolithic `.wim` archives can be processed.
-* **WinRE Image Not Applied Automatically:** The tool creates and prepares a dedicated recovery partition, but does not copy or register a separate `WinRE.wim` image. This is automatically done on first boot.
+* **WinRE Image Not Applied Automatically:** The tool creates and prepares a dedicated recovery partition, but does not copy or register a separate `WinRE.wim` image.
 
 ---
 
@@ -59,6 +62,10 @@ E:\ (USB Drive Root)
 │   windeploy.exe
 │   install.wim
 │   unattend.xml       <-- Must be in the same directory as install.wim
+│
+├───drivers\
+│       HP_ProBook_450\  <-- INF files and subfolders for this device
+│       Dell_Latitude\
 │
 └───sources\
         custom_win11.wim
@@ -79,10 +86,32 @@ E:\ (USB Drive Root)
 2. **Select Image Index:** The app queries the selected WIM using DISM and displays all internal image indexes (e.g., *Windows 11 Pro*, *Windows 11 Enterprise*). Pick the required index.
 3. **Select Destination Disk:** The application uses `diskpart` to detect target physical disks. The physical disk hosting your source WIM is automatically excluded to prevent accidental destruction of your deployment media. Select the disk number you wish to format and install Windows on.
 4. **Select Unattend XML (Optional):** If any `.xml` files are found in the same folder as the WIM file, they will be listed. Select one to copy to `C:\Windows\Panther\Unattend.xml` or choose `0` to skip.
-5. **Review Confirmation:** A summary screen displays your chosen settings along with a warning.
-6. **Confirm Deployment:** Type `YES` to start the GPT partitioning process (including the WinRE recovery partition), apply the WIM, configure boot files, and copy the optional answer file.
+5. **Select Drivers (Optional):** The tool lists device folders found in `\drivers\` on the selected WIM's disk. Select the number for the target device, or enter `0` or press Enter to skip.
+6. **Review Confirmation:** A summary screen displays the WIM, image index, destination disk, unattend file, selected driver folder, and warning.
+7. **Confirm Deployment:** Type `YES` to start the GPT partitioning process (including the WinRE recovery partition), apply the WIM, configure boot files, copy the optional answer file, and inject the selected drivers last.
 
-### 4. Rebooting
+### 4. Driver Injection
+
+Driver packages can be prepared for each device in separate folders on the disk containing the selected WIM:
+
+```text
+E:\drivers\
+├── HP_ProBook_450\
+│   ├── *.inf
+│   └── manufacturer subfolders\
+└── Dell_Latitude\
+    └── *.inf
+```
+
+After the Windows WIM is applied and boot files are configured, the wizard asks you to choose one folder or press `0`/`Enter` to skip. If selected, it runs the following operation against the applied Windows installation:
+
+```cmd
+dism /Image:W:\ /Add-Driver /Driver:<selected-device-folder> /Recurse
+```
+
+The selected folder is shown in the confirmation summary before deployment starts. DISM recursively processes `.inf` driver packages and reports injection errors as deployment failures.
+
+### 5. Rebooting
 Once deployment finishes successfully:
 1. Remove your WinPE USB drive or bootable installation media.
 2. Type `wpeutil reboot` in the WinPE command prompt to restart into your newly installed Windows OS.
