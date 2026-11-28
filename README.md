@@ -11,11 +11,14 @@ A lightweight, standalone console application written in **plain Rust** designed
 * **Interactive Image Selection:** Lists available images inside the selected WIM file via DISM and lets you pick the target index.
 * **Smart Disk Filtering:** Queries available physical disks using `diskpart` and automatically filters out the source drive where the WIM file resides to prevent accidental formatting.
 * **Unattend Support:** Optionally lets you choose an XML answer file from the source directory to automate OOBE setup.
+* **WinRE Partition Support:** Automatically creates a dedicated 1024 MB recovery partition, formats it as NTFS, labels it `Windows RE tools`, and assigns the GPT recovery-partition type with the required hidden attribute.
 * **Automated Deployment Pipeline:**
    1. Partitions and formats the destination disk (GPT layout: EFI system partition, MSR, NTFS Windows partition, and a 1024 MB Windows Recovery-type partition).
   2. Applies the selected WIM image using `dism /Apply-Image`.
   3. Generates boot files using `bcdboot`.
   4. Copies the selected Unattend XML file to `W:\Windows\Panther\Unattend.xml`.
+
+The recovery partition is created as NTFS with the label `Windows RE tools`, the Microsoft GPT recovery-partition ID, and the recovery hidden attribute. The tool does not apply a separate `WinRE.wim` file.
 
 ---
 
@@ -42,7 +45,7 @@ While fully functional for standard image deployment workflows, please take note
 * **Strict WIM File Placement:** WIM files must be located strictly in either the root directory (`.\`) or the `\sources\` folder of a detected drive. Nested sub-folders are not currently scanned.
 * **Unattend XML Placement:** XML unattend files **must** reside in the exact same source folder as the selected WIM file to be detected by the app.
 * **WIM Only (No SWM Support):** Split WIM (`.swm`) files are not supported yet; only single monolithic `.wim` archives can be processed.
-* **No WinRE Apply Support:** The tool creates and marks a 1024 MB recovery partition but does not apply or configure a Windows Recovery Environment (`WinRE.wim`) image on it.
+* **WinRE Image Not Applied Automatically:** The tool creates and prepares a dedicated recovery partition, but does not copy or register a separate `WinRE.wim` image. This is automatically done on first boot.
 
 ---
 
@@ -77,7 +80,7 @@ E:\ (USB Drive Root)
 3. **Select Destination Disk:** The application uses `diskpart` to detect target physical disks. The physical disk hosting your source WIM is automatically excluded to prevent accidental destruction of your deployment media. Select the disk number you wish to format and install Windows on.
 4. **Select Unattend XML (Optional):** If any `.xml` files are found in the same folder as the WIM file, they will be listed. Select one to copy to `C:\Windows\Panther\Unattend.xml` or choose `0` to skip.
 5. **Review Confirmation:** A summary screen displays your chosen settings along with a warning.
-6. **Confirm Deployment:** Type `YES` to start the partition, apply, bcdboot, and file copy process.
+6. **Confirm Deployment:** Type `YES` to start the GPT partitioning process (including the WinRE recovery partition), apply the WIM, configure boot files, and copy the optional answer file.
 
 ### 4. Rebooting
 Once deployment finishes successfully:
